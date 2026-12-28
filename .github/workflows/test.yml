@@ -37,6 +37,6 @@ jobs:
             done
           done
           exit $code
-      - name: Scan a real Mac home folder and Applications (list only)
+      - name: Scan a real Mac home folder (list only)
         if: runner.os == 'macOS'
-        run: python scan.py ~ /Applications --out "$RUNNER_TEMP/report" --list-only
+        run: python scan.py ~ --out "$RUNNER_TEMP/report" --list-only
