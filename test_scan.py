@@ -4,6 +4,9 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
+
+import scan as scanner
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,8 +50,14 @@ try:
     os.link(write("硬/原.bin", b"h" * 900_000), os.path.join(DATA, "硬/硬链接.bin"))
     write("node_modules/m1", b"q" * 5000)
     write("node_modules/m2", b"q" * 5000)
-    subprocess.run(["cmd", "/c", "mklink", "/J", link, os.path.join(DATA, "照片")],
-                   check=True, stdout=subprocess.DEVNULL)
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", link, os.path.join(DATA, "照片")],
+                       check=True, stdout=subprocess.DEVNULL)
+    else:
+        os.symlink(os.path.join(DATA, "照片"), link)
+    write("甲/.DS_Store", b"finder")              # Mac 自动生成的，不影响“整个文件夹相同”
+    for name in ("图库1", "图库2"):
+        write(f"{name}/我的.photoslibrary/originals/p.jpg", b"p" * 1_500_000)
 
     large = os.urandom(5_000_000)                # 走“先头尾、再全文”的路
     write("大/1.bin", large)
@@ -77,7 +86,10 @@ try:
         sorted(["甲/2.pdf", "乙/2.pdf", "丙/2.pdf"]),
         ["大/1.bin", "大/2.bin"],
         ["项目1/a.txt", "项目2/a.txt"],
+        ["图库1/我的.photoslibrary/originals/p.jpg", "图库2/我的.photoslibrary/originals/p.jpg"],
     ]), found
+    zones = {short(p["path"]): p["zone"] for g in load("duplicates.json") for p in g["paths"]}
+    assert zones["图库1/我的.photoslibrary/originals/p.jpg"] == "program" and zones["照片/a.jpg"] == "personal", zones
     folders = [sorted(short(p) for p in g["paths"]) for g in load("same_folders.json")]
     assert sorted(["甲", "乙"]) in folders, folders
     assert not any("丙" in g for g in folders), folders         # 丙 多一个文件，整体不算相同
@@ -88,8 +100,18 @@ try:
     scan()
     again = [sorted(short(p["path"]) for p in g["paths"]) for g in load("duplicates.json")]
     assert ["大/2.bin", "大/只差中间.bin"] in again and ["大/1.bin", "大/2.bin"] not in again, again
+
+    # Mac 的规则，不需要真的 Mac 也能查
+    place = scanner.mac_place
+    assert [place(p) for p in ("/System", "/Volumes", "/Applications", "/Users/amy/Library", "/Users/amy/Documents",
+                               "/Users/amy/Documents/Library")] == ["system", "system", "program", "program", None, None]
+    flag = lambda **kw: SimpleNamespace(**kw)
+    assert scanner.cloud_only("a.jpg", flag(st_flags=0x40000000)) and not scanner.cloud_only("a.jpg", flag(st_flags=0))
+    assert scanner.cloud_only(".a.jpg.icloud", flag()) and scanner.cloud_only("a.jpg", flag(st_file_attributes=0x400000))
+    if sys.platform in ("win32", "darwin"):       # 大小写写错，也要认出硬盘上真正的名字
+        assert scanner.true_path(os.path.join(DATA, "NODE_modules", "M1")) == os.path.join(DATA, "node_modules", "m1")
     print("全部通过")
 finally:
     if os.path.isdir(link):
-        os.rmdir(link)          # 先拆链接，只删链接本身
+        os.rmdir(link) if os.name == "nt" else os.unlink(link)      # 先拆链接，只删链接本身
     shutil.rmtree(TMP, ignore_errors=True)

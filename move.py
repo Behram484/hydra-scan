@@ -17,19 +17,19 @@ import sys
 import time
 from collections import defaultdict
 
-from scan import fingerprint, long
+from scan import IGNORE, WINDOWS, file_id, fingerprint, long
 
 ARROW = "  ->  "
 
 
-def check(unit, rows, moving):
+def check(unit, rows, moving, ids):
     if unit != "单个文件":
-        now = {os.path.join(d, f) for d, _, fs in os.walk(long(unit)) for f in fs}
+        now = {os.path.join(d, f) for d, _, fs in os.walk(long(unit)) for f in fs if f != IGNORE}
         listed = {long(r[1]) for r in rows}
         if now != listed:
             return f"和清单对不上：多 {len(now - listed)} 个，少 {len(listed - now)} 个"
     for _, path, size, keep, _ in rows:
-        if os.stat(long(path)).st_size != int(size):
+        if os.lstat(long(path)).st_size != int(size):
             return f"大小变了：{path}"
         if not keep:
             continue
@@ -40,13 +40,23 @@ def check(unit, rows, moving):
         a, b = (fingerprint(p, int(size), 1) for p in (path, keep))
         if a[1] != b[1] or a[0] == b[0]:
             return f"内容不再相同：{path}"
+        if b[0] in ids:
+            return f"留下的那份其实也要挪走：{keep}"
     return None
+
+
+def disk(path):
+    if WINDOWS:
+        return os.path.splitdrive(path)[0].lower()
+    while not os.path.lexists(path):         # 目标还没建，看它要建在哪个盘上
+        path = os.path.dirname(path)
+    return os.stat(path, follow_symlinks=False).st_dev
 
 
 def shift(src, dst):
     if os.path.lexists(long(dst)):
         raise OSError(0, "目标位置已经有同名的东西")
-    if os.path.splitdrive(src)[0].lower() != os.path.splitdrive(dst)[0].lower():
+    if disk(src) != disk(dst):
         raise OSError(0, "不在同一个盘，先不挪")
     os.makedirs(long(os.path.dirname(dst)), exist_ok=True)
     os.rename(long(src), long(dst))       # 同一个盘里改位置，不复制内容，要么成功要么没动
@@ -87,6 +97,16 @@ def main():
     if args.go and os.path.exists(args.log):
         sys.exit(f"记录文件已经存在，不覆盖：{args.log}")
 
+    ids = set()                              # 要挪的每个文件的编号
+    for rows in units.values():
+        for row in rows:
+            try:
+                if not os.path.islink(long(row[1])):
+                    ids.add(file_id(row[1]))
+            except OSError:
+                pass                         # 文件不见了等情况，下面逐项核对时会报
+
+    args.to = os.path.abspath(os.path.expanduser(args.to))
     done = bad = size = 0
     log = open(args.log, "x", encoding="utf-8-sig") if args.go else None
     if log:
@@ -94,9 +114,9 @@ def main():
                   "说明：每行是 原位置 -> 新位置。没有删除任何东西。想恢复，从新位置移回原位置，"
                   "或运行 move.py --undo 这个文件。\n\n")
     for path, rows in units.items():
-        new = os.path.join(args.to, path.replace(":", "", 1))
+        new = os.path.join(args.to, path.replace(":", "", 1) if WINDOWS else path.lstrip(os.sep))
         try:
-            problem = check(rows[0][0], rows, units)
+            problem = check(rows[0][0], rows, units, ids)
             if not problem and args.go:
                 shift(path, new)
         except OSError as e:

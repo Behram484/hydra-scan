@@ -3,6 +3,7 @@
 用法：
     python scan.py C:\\ D:\\ E:\\ --out reports\\2026-12-28
     python scan.py D:\\ --out reports\\x --list-only      只列清单，看文件都在哪
+    python3 scan.py ~ --out ~/报告                       Mac 上，扫自己的个人文件夹
 
 脚本只陈述事实：哪些文件内容完全一样、在哪、多大。
 “重不重要、能不能删”不在这里判断，交给 AI 和用户。
@@ -24,20 +25,35 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+
+WINDOWS = os.name == "nt"
+MAC = sys.platform == "darwin"
 
 # 系统自己的文件夹：完全不进去
 SYSTEM_DIRS = {"windows", "$recycle.bin", "system volume information", "recovery",
                "$sysreset", "$winreagent", "windowsapps", "wpsystem", "wudownloadcache",
                "deliveryoptimization", "config.msi"}
+if MAC:
+    SYSTEM_DIRS = {".trash", ".trashes", ".spotlight-v100", ".fseventsd", ".documentrevisions-v100", ".temporaryitems"}
+# Mac 上按完整路径认。/Volumes 是别的硬盘，要扫就单独写明
+MAC_SYSTEM = {"/system", "/private", "/dev", "/cores", "/usr", "/bin", "/sbin", "/network", "/volumes"}
+MAC_PROGRAM = {"/applications", "/library", "/opt"}
 # 程序管理的文件夹：里面有重复是正常的，删了程序会坏
 PROGRAM_ROOTS = {"program files", "program files (x86)", "programdata", "steam", "wuthering waves",
                  "riot games", "docker", "devcache", "uv-cache", "ollama-models", "devtools", "jdks",
                  "node", "xampp", "python313", "computer science", "github", "tools", "tool",
                  "drivers", "amd", "esupport", "cursor"}          # 只在盘根目录才算
+if MAC:
+    PROGRAM_ROOTS = set()
 PROGRAM_DIRS = {"appdata", "steamapps", "steamlibrary", "xboxgames", "node_modules",
                 "site-packages", "__pycache__", "venv"}           # 在哪里都算
+# 看着像一个文件，其实是文件夹（Mac 的应用、照片图库等）。拆开挪里面的东西会弄坏它
+PACKAGES = (".app", ".photoslibrary", ".aplibrary", ".musiclibrary", ".tvlibrary", ".imovielibrary", ".fcpbundle",
+            ".logicx", ".band", ".bundle", ".framework", ".plugin", ".kext", ".pkg", ".rtfd", ".pages", ".numbers",
+            ".key", ".sparsebundle", ".backupbundle", ".lrdata", ".lrlibrary", ".xcodeproj")
 # 文件夹里有这些东西，说明整个文件夹是一个代码项目、虚拟环境或 mod，不该拆开单个处理
 PROJECT_MARKS = {".git", "package.json", "pyvenv.cfg", "pom.xml", "build.gradle", "cargo.toml",
                  "descriptor.mod", "steam_appid.txt"}
@@ -48,13 +64,56 @@ MB = 1024 * 1024
 CHUNK = 64 * 1024
 OTHER_MIN = 100 * 1024     # 个人文件里，文档和图片以外的类型，满 100KB 才逐个比对
 CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000   # 只在云端的文件：一读就会触发下载，所以不读
+DATALESS = 0x40000000      # Mac 上同样意思的标记（iCloud 等）
+IGNORE = ".DS_Store"       # 访达打开文件夹就会自动生成，当它不存在
 LINK_TAGS = {0xA000000C, 0xA0000003}       # 符号链接、目录链接（junction）
-WINDOWS = os.name == "nt"
 
 
 def long(path):
     """Windows 上加前缀，才能打开超过 260 个字符的路径。"""
     return "\\\\?\\" + path if WINDOWS and not path.startswith("\\\\") else path
+
+
+def true_path(path):
+    """把路径改成硬盘上真正的写法。Windows 和 Mac 不分大小写，Mac 上同一个字还可能有两种编码。"""
+    def key(name):
+        return unicodedata.normalize("NFC", name).casefold()
+
+    drive, rest = os.path.splitdrive(os.path.abspath(path))
+    out = (drive.upper() if len(drive) == 2 else drive) + os.sep
+    for part in filter(None, rest.split(os.sep)):
+        try:
+            names = os.listdir(long(out))
+        except OSError:
+            names = []
+        if part not in names:
+            part = next((n for n in names if key(n) == key(part)), part)
+        out = os.path.join(out, part)
+    return out
+
+
+def mac_place(path):
+    """Mac 上这个文件夹归谁管：system（不进去）、program（程序自己的）、None（普通）。"""
+    path = path.lower()
+    if path in MAC_SYSTEM:
+        return "system"
+    parts = path.split("/")
+    if path in MAC_PROGRAM or (len(parts) == 4 and parts[1] == "users" and parts[3] in ("library", "applications")):
+        return "program"
+    return None
+
+
+def managed(path):
+    """在系统、程序或“照片图库”这类东西里面，不能单独挪。整个图库或应用本身不算。"""
+    parts = path.lower().split(os.sep)
+    if not PROGRAM_DIRS.isdisjoint(parts) or any(p.endswith(PACKAGES) for p in parts[:-1]):
+        return True
+    return MAC and any(mac_place("/".join(parts[:i])) for i in range(2, len(parts) + 1))
+
+
+def cloud_only(name, info):
+    return bool(getattr(info, "st_file_attributes", 0) & CLOUD_ONLY or getattr(info, "st_flags", 0) & DATALESS
+                or (name.startswith(".") and name.endswith(".icloud")))      # 旧版 iCloud 的占位文件
 
 
 def digest(text):
@@ -78,7 +137,7 @@ def child_zone(zone, name, at_root):
     if zone != "personal":
         return zone
     name = name.lower()
-    if name in PROGRAM_DIRS or name.startswith(".") or (at_root and name in PROGRAM_ROOTS):
+    if name in PROGRAM_DIRS or name.startswith(".") or name.endswith(PACKAGES) or (at_root and name in PROGRAM_ROOTS):
         return "program"
     return "personal"
 
@@ -106,6 +165,8 @@ def read_folder(path, zone, is_root, min_size, folders, skipped, todo):
     lines = []
     for entry in entries:
         name = entry.name
+        if name == IGNORE:
+            continue
         try:
             info = entry.stat(follow_symlinks=False)
         except OSError as e:
@@ -117,13 +178,17 @@ def read_folder(path, zone, is_root, min_size, folders, skipped, todo):
             me.broken = True
             skipped.append((prefix + name, "链接", ""))
         elif stat.S_ISDIR(info.st_mode):
-            if name.lower() in SYSTEM_DIRS:
+            place = mac_place(prefix + name) if MAC else None
+            if name.lower() in SYSTEM_DIRS or place == "system":
                 me.broken = True
                 skipped.append((prefix + name, "系统文件夹", ""))
+            elif getattr(info, "st_flags", 0) & DATALESS:      # 一打开就会从云端下载
+                me.broken = True
+                skipped.append((prefix + name, "只在云端", ""))
             else:
                 me.subs.append(prefix + name)
-                todo.put((prefix + name, child_zone(zone, name, is_root), False))
-        elif flags & CLOUD_ONLY:
+                todo.put((prefix + name, place or child_zone(zone, name, is_root), False))
+        elif cloud_only(name, info):
             me.broken = True
             skipped.append((prefix + name, "只在云端", ""))
         elif stat.S_ISREG(info.st_mode):
@@ -141,7 +206,7 @@ def walk(roots, min_size, workers):
     """几个线程一起走。每个线程拿一个文件夹，读完把子文件夹放回队列。"""
     folders, skipped, todo = {}, [], queue.LifoQueue()
     for root in roots:
-        todo.put((os.path.abspath(root), "personal", True))
+        todo.put((true_path(os.path.expanduser(root)), "personal", True))
 
     def work():
         while (job := todo.get()) is not None:
@@ -204,6 +269,13 @@ def fingerprint(path, size, full):
             f.seek(size - CHUNK)
             h.update(f.read(CHUNK))
     return f"{info.st_dev:x}-{info.st_ino:x}", h.hexdigest()
+
+
+def file_id(path):
+    """文件编号。路径写法不同（大小写、链接）时，用它认出其实是同一个文件。"""
+    with open(long(path), "rb") as f:
+        info = os.fstat(f.fileno())
+    return f"{info.st_dev:x}-{info.st_ino:x}"
 
 
 def split_groups(groups, full, cache, skipped, workers):

@@ -37,6 +37,10 @@ try:
     write("data/硬/原.bin", b"h" * 900_000)
     os.link(p("data", "硬", "原.bin"), p("data", "硬", "链接.bin"))
     write("data/node_modules/x.bin", b"x")
+    for home in ("Main", "Spare"):
+        write(f"data/{home}/big.bin", photo[::-1])
+    write("data/我的.photoslibrary/p.jpg", b"p")
+    write("data/备份/.DS_Store", b"finder")               # 不进清单，也不拦着挪
     scan = run("scan.py", p("data"), "--out", p("out"), "--min-size", "1", "--cache", p("cache.db"))
     assert scan.returncode == 0, scan.stderr
     top = run("plan.py", p("out"), "--show", "5")
@@ -53,9 +57,17 @@ try:
 
     both = plan("二", p("data", "正式"), p("data", "备份"), p("data", "半份"), p("data", "OneDrive"))      # 全挪走：不能互相当副本
     assert both.returncode == 0 and "留下的在" not in both.stdout, both.stdout
-    for bad in ([p("data", "没有")], [p("data"), p("data", "备份")], [p("data", "node_modules")]):
+    for bad in ([p("data", "没有")], [p("data"), p("data", "备份")], [p("data", "node_modules")],
+                [p("data", "我的.photoslibrary", "p.jpg")], [os.path.expanduser("~")],
+                [os.path.dirname(os.path.expanduser("~"))]):
         assert plan("坏", *bad).returncode != 0 and not os.path.exists(p("坏.csv"))
     assert plan("一", p("data", "备份")).returncode != 0                      # 不覆盖旧清单
+
+    if sys.platform in ("win32", "darwin"):      # 大小写写错时，也不能让两份互相当副本
+        wrong = plan("大小写", p("data", "MAIN"), p("data", "spare"))
+        assert wrong.returncode == 0 and "留下的在" not in wrong.stdout, wrong.stdout + wrong.stderr
+        one = plan("大小写一份", p("data", "SPARE"))
+        assert "留下的在 " + p("data", "Main") in one.stdout, one.stdout + one.stderr
 
     args = [p("一.csv"), "--to", p("待删"), "--log", p("记录.txt")]
     assert "核对通过 3 项" in run("move.py", *args).stdout and os.path.exists(p("data", "备份"))

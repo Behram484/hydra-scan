@@ -13,11 +13,13 @@ import os
 import sys
 from collections import Counter, defaultdict
 
-from scan import PROGRAM_DIRS, fingerprint, long
+from scan import IGNORE, file_id, fingerprint, long, managed, true_path
 
 # 有几份可以留时，路径里带这些字的排在后面：同步文件夹、下载、临时、备份、待删
 WEAK = ("onedrive", "icloud", "google drive", "dropbox", "download", "下载", "temp", "tmp", "临时",
-        "backup", "备份", "副本", "copy", "to_delete", "appdata")
+        "backup", "备份", "副本", "copy", "to_delete", "appdata", "cloudstorage", "mobile documents")
+HOME = os.path.expanduser("~")
+HOME_FOLDERS = {"desktop", "documents", "downloads", "pictures", "movies", "music", "videos"}
 
 
 def load(report, name):
@@ -58,13 +60,16 @@ def show(report, top, only):
 
 def read_items(path):
     with open(path, encoding="utf-8-sig") as f:
-        items = [os.path.abspath(line.strip().strip('"')) for line in f if line.strip()]
+        items = [true_path(os.path.expanduser(line.strip().strip('"'))) for line in f if line.strip()]
     for a in items:
         if not os.path.lexists(long(a)):
             sys.exit(f"找不到：{a}")
         if os.path.dirname(a) == a:
             sys.exit(f"不能挪整个盘：{a}")
-        if not PROGRAM_DIRS.isdisjoint(a.lower().split(os.sep)):
+        home, low = HOME.lower(), a.lower()
+        if inside(home, low) or (os.path.dirname(low) == home and os.path.basename(low) in HOME_FOLDERS):
+            sys.exit(f"这是你的个人文件夹本身，不能整个挪：{a}")
+        if managed(a):
             sys.exit(f"这是程序自己管的文件夹，不挪：{a}")
         if os.path.islink(long(a)) or os.path.isjunction(long(a)):
             sys.exit(f"这是链接，不挪：{a}")
@@ -82,6 +87,21 @@ def make(report, items, out):
     twins = [g["paths"] for g in load(report, "same_folders.json")]
     moving = lambda p: any(inside(p, a) for a in items)
 
+    def files_in(item):
+        if not os.path.isdir(long(item)):
+            return [item]
+        return sorted(os.path.join(d, f)[len(long(item)) - len(item):]
+                      for d, _, fs in os.walk(long(item)) for f in fs if f != IGNORE)
+
+    ids = set()                          # 要挪的每个文件的编号：留下的那份不能是其中之一
+    for item in items:
+        for path in files_in(item):
+            try:
+                if not os.path.islink(long(path)):
+                    ids.add(file_id(path))
+            except OSError:
+                pass
+
     def candidates(path):
         yield from sorted(copies.get(path, ()), key=lambda p: sum(w in p.lower() for w in WEAK))
         for paths in twins:              # 小文件没有逐个比对，去“相同的文件夹”里找同一个位置的那份
@@ -91,6 +111,8 @@ def make(report, items, out):
 
     def kept(path, size):
         mine, tried = None, set()
+        if os.path.islink(long(path)):
+            return ""
         for other in candidates(path):
             if other in tried or moving(other):
                 continue
@@ -102,18 +124,16 @@ def make(report, items, out):
                 its = fingerprint(other, size, 1)
             except OSError:
                 continue
-            if its[1] == mine[1] and its[0] != mine[0]:      # 编号相同是硬链接，不算另一份
+            if its[1] == mine[1] and its[0] not in ids:      # 编号相同是同一个文件或硬链接，不算另一份
                 return other
         return ""
 
     rows = []
     for item in items:
         single = not os.path.isdir(long(item))
-        files = [item] if single else [os.path.join(d, f)[len(long(item)) - len(item):]
-                                       for d, _, fs in os.walk(long(item)) for f in fs]
         mine = []
-        for path in sorted(files):
-            size = os.stat(long(path)).st_size
+        for path in files_in(item):
+            size = os.lstat(long(path)).st_size
             keep = kept(path, size)
             mine.append(["单个文件" if single else item, path, size, keep, "内容一致" if keep else "没有副本"])
         rows += mine
@@ -140,7 +160,7 @@ def main():
     ap.add_argument("--out")
     args = ap.parse_args()
     if args.show:
-        show(args.report, args.show, args.only and os.path.abspath(args.only))
+        show(args.report, args.show, args.only and true_path(os.path.expanduser(args.only)))
     elif args.items and args.out:
         if os.path.exists(args.out):
             sys.exit(f"清单已经存在，不覆盖：{args.out}")
