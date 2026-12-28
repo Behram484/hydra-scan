@@ -19,6 +19,21 @@ jobs:
       - run: python test_scan.py
       - run: python test_plan.py
       - run: python test_move.py
+      - name: Same tests on external disks (APFS and exFAT)
+        if: runner.os == 'macOS'
+        run: |
+          code=0
+          for fs in APFS ExFAT; do
+            hdiutil create -quiet -size 100m -fs "$fs" -volname "Hydra$fs" "$RUNNER_TEMP/$fs.dmg"
+            hdiutil attach -quiet "$RUNNER_TEMP/$fs.dmg"
+            cp *.py "/Volumes/Hydra$fs/"
+            for t in plan move scan; do
+              [ "$fs $t" = "ExFAT scan" ] && continue   # needs hard links
+              echo "== $fs $t"
+              (cd "/Volumes/Hydra$fs" && python -B "test_$t.py") || code=1
+            done
+          done
+          exit $code
       - name: Scan a real Mac home folder and Applications (list only)
         if: runner.os == 'macOS' && matrix.python == '3.14'
         run: python scan.py ~ /Applications --out "$RUNNER_TEMP/report" --list-only

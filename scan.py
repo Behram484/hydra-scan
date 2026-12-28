@@ -108,7 +108,9 @@ def managed(path):
     parts = path.lower().split(os.sep)
     if not PROGRAM_DIRS.isdisjoint(parts) or any(p.endswith(PACKAGES) for p in parts[:-1]):
         return True
-    return MAC and any(mac_place("/".join(parts[:i])) for i in range(2, len(parts) + 1))
+    if not MAC or parts[1:2] == ["volumes"]:          # /Volumes 下面是外接硬盘，里面是用户自己的文件
+        return False
+    return any(mac_place("/".join(parts[:i])) for i in range(2, len(parts) + 1))
 
 
 def cloud_only(name, info):

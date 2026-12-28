@@ -64,7 +64,7 @@ def read_items(path):
     for a in items:
         if not os.path.lexists(long(a)):
             sys.exit(f"找不到：{a}")
-        if os.path.dirname(a) == a:
+        if os.path.dirname(a) == a or os.path.ismount(long(a)):
             sys.exit(f"不能挪整个盘：{a}")
         home, low = HOME.lower(), a.lower()
         if inside(home, low) or (os.path.dirname(low) == home and os.path.basename(low) in HOME_FOLDERS):

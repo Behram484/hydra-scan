@@ -105,6 +105,9 @@ try:
     place = scanner.mac_place
     assert [place(p) for p in ("/System", "/Volumes", "/Applications", "/Users/amy/Library", "/Users/amy/Documents",
                                "/Users/amy/Documents/Library")] == ["system", "system", "program", "program", None, None]
+    if sys.platform == "darwin":
+        assert [scanner.managed(p) for p in ("/Volumes/U盘/照片/a.jpg", "/Users/amy/Documents/a.jpg",
+                "/Users/amy/Library/a", "/private/var/a", "/Volumes/U盘/图.photoslibrary/a")] == [False, False, True, True, True]
     flag = lambda **kw: SimpleNamespace(**kw)
     assert scanner.cloud_only("a.jpg", flag(st_flags=0x40000000)) and not scanner.cloud_only("a.jpg", flag(st_flags=0))
     assert scanner.cloud_only(".a.jpg.icloud", flag()) and scanner.cloud_only("a.jpg", flag(st_file_attributes=0x400000))
