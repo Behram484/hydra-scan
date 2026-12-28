@@ -12,13 +12,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python test_scan.py
       - run: python test_plan.py
       - run: python test_move.py
       - name: Scan a real Mac home folder and Applications (list only)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.python == '3.14'
         run: python scan.py ~ /Applications --out "$RUNNER_TEMP/report" --list-only

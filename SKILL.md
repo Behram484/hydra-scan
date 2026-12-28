@@ -1,6 +1,6 @@
 ---
 name: hydra-scan
-description: 找出电脑里内容完全相同的重复文件，和用户一起整理硬盘、腾空间。用户说「硬盘满了」「找重复文件」「清理照片」「整理 D 盘」「把刚才挪的放回去」时用。Find exact duplicate files and tidy a disk together with the user. Use for "disk is full", "find duplicate files", "clean up my drive". Windows only for now.
+description: 找出电脑里内容完全相同的重复文件，和用户一起整理硬盘、腾空间。用户说「硬盘满了」「找重复文件」「清理照片」「整理 D 盘」「把刚才挪的放回去」时用。Find exact duplicate files and tidy a disk together with the user. Use for "disk is full", "find duplicate files", "clean up my drive". Works on Windows and macOS.
 ---
 
 # Hydra Scan：给 AI 的说明
@@ -19,10 +19,21 @@ description: 找出电脑里内容完全相同的重复文件，和用户一起�
 2. 文件内容只在本机比对，但你看到的文件名和路径会发给 AI 服务商。
 3. 第一次可能要十几分钟以上，看文件多少。以后会快很多。
 
-需要 Python 3.12 或更新。没有的话先问用户再装。
+需要 Python 3.12 或更新。没有的话先问用户再装。Mac 自带的 `python3` 往往太旧，先运行 `python3 --version` 看一下。
 
 ## 步骤
 下面的“脚本”指这份说明所在的文件夹，“报告”是给这次扫描新建的文件夹，例如 `用户文件夹\Hydra Scan\2026-12-28`。路径都加引号。
+
+下面的命令按 Windows 写。在 Mac 上这样换：
+
+| | Windows | Mac |
+|---|---|---|
+| 命令 | `python` | `python3` |
+| 路径 | `"脚本\scan.py"` | `"脚本/scan.py"` |
+| 扫描范围 | `D:/ C:/` | `~`（个人文件夹）。外接硬盘写 `"/Volumes/硬盘名"`，不要扫 `/` |
+| 待删文件夹 | `"D:\to_delete\日期"` | `~/to_delete/日期`，外接硬盘的放在那块硬盘上 |
+
+**Mac 上扫描前**告诉用户：系统可能弹窗问 Claude 能不能访问“桌面”“文稿”“下载”等文件夹，要用户自己点允许。扫完看 `skipped.csv`，如果这些文件夹写着“打不开文件夹”，就说明没看全，直接告诉用户，不要当成没有重复。
 
 **1. 扫描**，放后台跑：
 ```
@@ -72,7 +83,8 @@ python "脚本\move.py" --undo "报告\记录.txt"
 **不要动**：
 - 系统、已安装的程序和游戏，`AppData`。结果里标 `[program]` 的都算。
 - 微信、QQ 等软件自己的数据文件夹。
-- OneDrive、iCloud、Google Drive 等同步文件夹。在这里删，云端和其他设备也会删。
+- OneDrive、iCloud、Google Drive 等同步文件夹。Mac 上“桌面”和“文稿”也可能开了 iCloud 同步，先问用户。在这里删，云端和其他设备也会删。
+- Mac 的“资源库”（`~/Library`）、“应用程序”，以及照片图库、`.app` 这类看着像一个文件的东西里面的文件。整个多余的图库副本可以当一项，但必须先问，并请用户先退出“照片”。
 - 另一块硬盘上的备份。备份本来就该是重复的。
 - 标 `[project]` 的单个文件。代码项目、虚拟环境、mod 里的重复文件通常是需要的，只能把整个多余的副本当一项。
 
@@ -84,5 +96,5 @@ python "脚本\move.py" --undo "报告\记录.txt"
 ## 说实话
 - “只比名字”的文件夹只是名字和大小相同，不能说内容一样。`plan.py` 核对过才算。
 - 压缩过、改过尺寸的相似图片找不出来，只在云端的文件没有比对。用户问起就直说。
-- 报告里的“多占”不等于能腾出的空间，大部分可能是程序需要的。只报清单里核对过的数字。
+- 报告里的“多占”不等于能腾出的空间，大部分可能是程序需要的。Mac 上还有一层：在访达里复制出来的文件，两份常常共用同一块空间，删掉一份可能腾不出多少。脚本看不出是不是这样，要提前告诉用户。只报清单里核对过的数字。
 - 报告、清单、记录，还有脚本文件夹里的 `cache.db`（记住算过的指纹，下次更快），里面都有用户的真实文件名，不要上传或发给别人。
