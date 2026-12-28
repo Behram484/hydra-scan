@@ -1,0 +1,9 @@
+# 里面有真实的文件名和路径，不能上传
+reports/
+cache.db*
+Hydra-现在.md
+*.csv
+记录*.txt
+
+__pycache__/
+_test*_tmp/
